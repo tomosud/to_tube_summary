@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="template-version" content="30">
+<meta name="template-version" content="31">
 <style>
 body{font-family:system-ui,"Segoe UI","Hiragino Kaku Gothic ProN","Noto Sans JP",Meiryo,sans-serif;line-height:1.62;padding:.7em 1em;background:#121212;color:#e8e8e8;max-width:840px;margin:0 auto;box-sizing:border-box;font-size:15px;position:relative}
 h1{color:#ff9800;font-size:1.35em;line-height:1.35;border-bottom:1px solid #333;padding-bottom:.2em;margin:.5em 0 .4em}
@@ -1502,9 +1502,9 @@ html{overflow-x:hidden}
     var list = mk('ul', 'toc-list');
     var items = [];
     var num = 0;
-    // 区間（この見出し〜次の時刻付き見出し）の中間に最も近いストーリーボード画像
+    // 区間（この見出し〜次の時刻付き見出し）内のストーリーボード画像を時刻順に集める
     var fsFrames = (data.filmstrip && data.filmstrip.length) ? data.filmstrip : null;
-    function midThumbSrc(idx) {
+    function intervalThumbs(idx) {
       var h = heads[idx];
       if (!fsFrames || h.ts == null) return null;
       var next = null;
@@ -1513,13 +1513,32 @@ html{overflow-x:hidden}
       }
       var lastF = fsFrames[fsFrames.length - 1];
       if (next == null || next <= h.ts) next = Math.max(data.duration || 0, lastF.end || lastF.start, h.ts + 30);
-      var mid = (h.ts + next) / 2;
-      var best = null, bd = Infinity;
+      var srcs = [];
+      var bestSrc = null, bd = Infinity, mid = (h.ts + next) / 2;
       for (var m = 0; m < fsFrames.length; m++) {
-        var d = Math.abs(fsFrames[m].start - mid);
-        if (d < bd) { bd = d; best = fsFrames[m]; }
+        var f = fsFrames[m];
+        if (f.start >= h.ts && f.start < next) srcs.push(f.src);
+        var d = Math.abs(f.start - mid);
+        if (d < bd) { bd = d; bestSrc = f.src; }
       }
-      return best ? best.src : null;
+      if (!srcs.length && bestSrc) srcs.push(bestSrc); // 区間が短く1枚も無ければ最寄り1枚
+      return srcs.length ? srcs : null;
+    }
+    var animThumbs = []; // {img, srcs, pos} — 目次を開いている間だけ連番再生
+    var thumbTimer = null;
+    function startThumbAnim() {
+      if (thumbTimer || !animThumbs.length) return;
+      thumbTimer = window.setInterval(function() {
+        for (var a = 0; a < animThumbs.length; a++) {
+          var at = animThumbs[a];
+          if (at.srcs.length < 2) continue;
+          at.pos = (at.pos + 1) % at.srcs.length;
+          at.img.src = at.srcs[at.pos];
+        }
+      }, 700);
+    }
+    function stopThumbAnim() {
+      if (thumbTimer) { clearInterval(thumbTimer); thumbTimer = null; }
     }
     for (var t = 0; t < heads.length; t++) {
       var h = heads[t];
@@ -1528,14 +1547,16 @@ html{overflow-x:hidden}
       item.type = 'button';
       item.setAttribute('data-idx', t);
       item.appendChild(mk('span', 'toc-num', h.ts != null ? String(++num) : '•'));
-      var thumbSrc = midThumbSrc(t);
-      if (thumbSrc) {
+      var thumbSrcs = intervalThumbs(t);
+      if (thumbSrcs) {
         var thumb = mk('img', 'toc-thumb');
-        thumb.src = thumbSrc;
+        var startPos = Math.floor(thumbSrcs.length / 2); // 最初は区間中間の1枚から
+        thumb.src = thumbSrcs[startPos];
         thumb.loading = 'lazy';
         thumb.alt = '';
         thumb.onerror = function() { this.style.display = 'none'; };
         item.appendChild(thumb);
+        animThumbs.push({ img: thumb, srcs: thumbSrcs, pos: startPos });
       }
       item.appendChild(mk('span', 'toc-text', h.label));
       item.addEventListener('click', function() {
@@ -1580,10 +1601,12 @@ html{overflow-x:hidden}
       var cur = items[currentIdx];
       list.scrollTop = Math.max(0, cur.offsetTop - list.clientHeight / 2 + cur.offsetHeight / 2);
       cur.querySelector('.toc-item').focus({ preventScroll: true });
+      startThumbAnim();
     }
     function closeToc(restoreFocus) {
       if (!tocOpen) return;
       tocOpen = false;
+      stopThumbAnim();
       panel.classList.remove('is-open');
       backdrop.classList.remove('is-open');
       if (restoreFocus !== false && lastFocus && lastFocus.focus) {
