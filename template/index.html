@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="template-version" content="29">
+<meta name="template-version" content="30">
 <style>
 body{font-family:system-ui,"Segoe UI","Hiragino Kaku Gothic ProN","Noto Sans JP",Meiryo,sans-serif;line-height:1.62;padding:.7em 1em;background:#121212;color:#e8e8e8;max-width:840px;margin:0 auto;box-sizing:border-box;font-size:15px;position:relative}
 h1{color:#ff9800;font-size:1.35em;line-height:1.35;border-bottom:1px solid #333;padding-bottom:.2em;margin:.5em 0 .4em}
@@ -116,6 +116,7 @@ html{overflow-x:hidden}
 .toc-item{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;text-align:left;font:inherit;font-size:13.5px;line-height:1.4;color:#ccc;background:transparent;border:0;border-left:3px solid transparent;border-radius:7px;padding:6px 8px;cursor:pointer}
 .toc-item:hover,.toc-item:focus-visible{background:#2a2a2a;color:#fff;outline:none}
 .toc-item:focus-visible{box-shadow:inset 0 0 0 1px #ff9800}
+.toc-thumb{flex:0 0 auto;align-self:center;width:58px;height:33px;object-fit:cover;border-radius:4px;background:#000}
 .toc-num{flex:0 0 auto;color:#666;font-size:11px;min-width:1.6em;text-align:right;font-variant-numeric:tabular-nums}
 .toc-text{min-width:0}
 .toc-lv1 .toc-item{color:#ffb74d;font-weight:700}
@@ -1501,6 +1502,25 @@ html{overflow-x:hidden}
     var list = mk('ul', 'toc-list');
     var items = [];
     var num = 0;
+    // 区間（この見出し〜次の時刻付き見出し）の中間に最も近いストーリーボード画像
+    var fsFrames = (data.filmstrip && data.filmstrip.length) ? data.filmstrip : null;
+    function midThumbSrc(idx) {
+      var h = heads[idx];
+      if (!fsFrames || h.ts == null) return null;
+      var next = null;
+      for (var n = idx + 1; n < heads.length; n++) {
+        if (heads[n].ts != null) { next = heads[n].ts; break; }
+      }
+      var lastF = fsFrames[fsFrames.length - 1];
+      if (next == null || next <= h.ts) next = Math.max(data.duration || 0, lastF.end || lastF.start, h.ts + 30);
+      var mid = (h.ts + next) / 2;
+      var best = null, bd = Infinity;
+      for (var m = 0; m < fsFrames.length; m++) {
+        var d = Math.abs(fsFrames[m].start - mid);
+        if (d < bd) { bd = d; best = fsFrames[m]; }
+      }
+      return best ? best.src : null;
+    }
     for (var t = 0; t < heads.length; t++) {
       var h = heads[t];
       var li = mk('li', 'toc-lv' + Math.min(4, Math.max(1, h.level)));
@@ -1508,6 +1528,15 @@ html{overflow-x:hidden}
       item.type = 'button';
       item.setAttribute('data-idx', t);
       item.appendChild(mk('span', 'toc-num', h.ts != null ? String(++num) : '•'));
+      var thumbSrc = midThumbSrc(t);
+      if (thumbSrc) {
+        var thumb = mk('img', 'toc-thumb');
+        thumb.src = thumbSrc;
+        thumb.loading = 'lazy';
+        thumb.alt = '';
+        thumb.onerror = function() { this.style.display = 'none'; };
+        item.appendChild(thumb);
+      }
       item.appendChild(mk('span', 'toc-text', h.label));
       item.addEventListener('click', function() {
         var idx = Number(this.getAttribute('data-idx'));
