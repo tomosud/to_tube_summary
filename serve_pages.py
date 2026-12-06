@@ -5,10 +5,14 @@ YouTube埋め込みは file:// では再生できない(エラー153)ため、ht
 - --open <サブパス> : サーバー確認/起動後にブラウザで開く(未起動なら切り離して起動)
 """
 import argparse
+import hashlib
 import html
+import json
 import os
+import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -21,6 +25,96 @@ HOST = "127.0.0.1"
 DEFAULT_ROOT = r"C:\temp\html"
 ROOT = os.environ.get("TUBE_PAGES_DIR") or DEFAULT_ROOT
 BASE_URL = f"http://{HOST}:{PORT}/"
+
+# --- GitHub Pages 公開(tube_pages リポジトリへコピー→commit→push) ---
+PUBLISH_REPO = os.environ.get("TUBE_PAGES_REPO") or r"C:\work\script\tube_pages"
+PUBLISH_SUBDIR = os.path.join("pages", "htmls")
+PUBLIC_BASE_URL = "https://tomosud.github.io/tube_pages/pages/htmls/"
+_publish_lock = threading.Lock()
+
+
+def publish_repo_available():
+    return (
+        os.path.isdir(os.path.join(PUBLISH_REPO, ".git"))
+        and os.path.isdir(os.path.join(PUBLISH_REPO, PUBLISH_SUBDIR))
+    )
+
+
+def _safe_page_dir(name):
+    """ROOT直下の実在ディレクトリ名のみ許可(パス注入対策)。"""
+    if not name or name != os.path.basename(name) or name in (".", ".."):
+        return None
+    full = os.path.join(ROOT, name)
+    if os.path.isdir(full) and os.path.isfile(os.path.join(full, "index.html")):
+        return full
+    return None
+
+
+def _dir_digest(path):
+    """ページ内容の同一性判定用ダイジェスト(ファイル名+サイズ+主要ファイルのハッシュ)。"""
+    h = hashlib.sha256()
+    for base, dirs, files in sorted(os.walk(path)):
+        dirs.sort()
+        for fn in sorted(files):
+            fp = os.path.join(base, fn)
+            rel = os.path.relpath(fp, path).replace("\\", "/")
+            try:
+                size = os.path.getsize(fp)
+            except OSError:
+                continue
+            h.update(f"{rel}|{size}|".encode("utf-8"))
+            if fn in ("index.html", "data.js"):
+                try:
+                    with open(fp, "rb") as f:
+                        h.update(hashlib.sha256(f.read()).digest())
+                except OSError:
+                    pass
+    return h.hexdigest()
+
+
+def publish_state(name):
+    """'new' | 'outdated' | 'published' を返す。"""
+    local = _safe_page_dir(name)
+    if local is None:
+        return None
+    remote = os.path.join(PUBLISH_REPO, PUBLISH_SUBDIR, name)
+    if not os.path.isdir(remote):
+        return "new"
+    return "published" if _dir_digest(local) == _dir_digest(remote) else "outdated"
+
+
+def do_publish(name):
+    """コピー→git add→commit→push。(ok, message) を返す。"""
+    local = _safe_page_dir(name)
+    if local is None:
+        return False, "ページが見つかりません"
+    if not publish_repo_available():
+        return False, "公開リポジトリがありません"
+    with _publish_lock:
+        remote = os.path.join(PUBLISH_REPO, PUBLISH_SUBDIR, name)
+        shutil.copytree(local, remote, dirs_exist_ok=True)
+
+        def git(*args, check=True):
+            r = subprocess.run(
+                ["git", "-C", PUBLISH_REPO] + list(args),
+                capture_output=True, text=True, timeout=120,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+            if check and r.returncode != 0:
+                raise RuntimeError((r.stderr or r.stdout or "git error").strip()[:500])
+            return r
+
+        try:
+            rel = PUBLISH_SUBDIR.replace("\\", "/") + "/" + name
+            git("add", "-A", rel)
+            staged = git("diff", "--cached", "--quiet", check=False)
+            if staged.returncode == 0:
+                return True, "変更なし(公開済みと同一)"
+            git("commit", "-m", f"Publish {name} from local viewer")
+            git("push")
+            return True, "公開しました"
+        except Exception as e:
+            return False, str(e)
 
 
 def is_server_running():
@@ -35,12 +129,51 @@ class PagesHandler(SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
+    def send_json(self, obj, status=200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _query_page(self):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        return (q.get("page") or [""])[0]
+
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
         if path in ("", "/"):
             self.send_index()
+        elif path == "/api/publish-status":
+            name = self._query_page()
+            if not publish_repo_available():
+                self.send_json({"repo": False})
+                return
+            state = publish_state(name)
+            if state is None:
+                self.send_json({"repo": True, "error": "unknown page"}, 404)
+                return
+            self.send_json({
+                "repo": True,
+                "state": state,
+                "url": PUBLIC_BASE_URL + urllib.parse.quote(name) + "/index.html",
+            })
         else:
             super().do_GET()
+
+    def do_POST(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path != "/api/publish":
+            self.send_json({"ok": False, "message": "not found"}, 404)
+            return
+        name = self._query_page()
+        ok, message = do_publish(name)
+        self.send_json({
+            "ok": ok,
+            "message": message,
+            "url": PUBLIC_BASE_URL + urllib.parse.quote(name) + "/index.html",
+        }, 200 if ok else 500)
 
     def send_index(self):
         root = self.directory

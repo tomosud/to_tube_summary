@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="template-version" content="31">
+<meta name="template-version" content="32">
 <style>
 body{font-family:system-ui,"Segoe UI","Hiragino Kaku Gothic ProN","Noto Sans JP",Meiryo,sans-serif;line-height:1.62;padding:.7em 1em;background:#121212;color:#e8e8e8;max-width:840px;margin:0 auto;box-sizing:border-box;font-size:15px;position:relative}
 h1{color:#ff9800;font-size:1.35em;line-height:1.35;border-bottom:1px solid #333;padding-bottom:.2em;margin:.5em 0 .4em}
@@ -117,6 +117,12 @@ html{overflow-x:hidden}
 .toc-item:hover,.toc-item:focus-visible{background:#2a2a2a;color:#fff;outline:none}
 .toc-item:focus-visible{box-shadow:inset 0 0 0 1px #ff9800}
 .toc-thumb{flex:0 0 auto;align-self:center;width:58px;height:33px;object-fit:cover;border-radius:4px;background:#000}
+.publish-bar{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin:-4px 0 8px}
+.publish-btn{border:1px solid #666;border-radius:14px;background:#242424;color:#ffcc80;font-size:12px;line-height:1;padding:6px 12px;cursor:pointer;white-space:nowrap}
+.publish-btn:hover{background:#3a3a3a}
+.publish-btn:disabled{opacity:.6;cursor:default}
+.publish-link{font-size:12px;color:#8ab4f8;text-decoration:none;white-space:nowrap}
+.publish-link:hover{text-decoration:underline}
 .toc-num{flex:0 0 auto;color:#666;font-size:11px;min-width:1.6em;text-align:right;font-variant-numeric:tabular-nums}
 .toc-text{min-width:0}
 .toc-lv1 .toc-item{color:#ffb74d;font-weight:700}
@@ -1655,6 +1661,57 @@ html{overflow-x:hidden}
   }
 
   buildSectionNav();
+
+  // --- GitHub Pages 公開ボタン（serve_pages.py のローカル配信時のみ） ---
+  (function() {
+    if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') return;
+    var m = location.pathname.match(/^\/([^\/]+)\//);
+    if (!m || !window.fetch) return;
+    var page = decodeURIComponent(m[1]);
+    fetch('/api/publish-status?page=' + encodeURIComponent(page))
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(st) {
+        if (!st || !st.repo || !st.state) return; // 公開リポジトリが無い環境では出さない
+        var bar = document.createElement('div');
+        bar.className = 'publish-bar';
+        bar.setAttribute('translate', 'no');
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'publish-btn';
+        var link = document.createElement('a');
+        link.className = 'publish-link';
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.href = st.url;
+        link.textContent = '公開ページを開く ↗';
+        function setState(state) {
+          btn.style.display = state === 'published' ? 'none' : '';
+          link.style.display = state === 'new' ? 'none' : '';
+          if (state === 'outdated') btn.textContent = '☁ 更新を公開';
+          else if (state === 'new') btn.textContent = '☁ GitHub Pages に公開';
+        }
+        btn.addEventListener('click', function() {
+          btn.disabled = true;
+          btn.textContent = '公開中…';
+          fetch('/api/publish?page=' + encodeURIComponent(page), { method: 'POST' })
+            .then(function(r) { return r.json(); })
+            .then(function(res) {
+              btn.disabled = false;
+              if (res && res.ok) setState('published');
+              else btn.textContent = '公開失敗: ' + ((res && res.message) || '').slice(0, 60) + '（クリックで再試行）';
+            })
+            .catch(function() {
+              btn.disabled = false;
+              btn.textContent = '公開失敗（クリックで再試行）';
+            });
+        });
+        bar.appendChild(btn);
+        bar.appendChild(link);
+        setState(st.state);
+        document.body.insertBefore(bar, document.body.firstChild);
+      })
+      .catch(function() {});
+  })();
 
   // --- makeEmbedUrl, embedParams は不要になったが互換性のため残す ---
 })();
