@@ -183,29 +183,77 @@ class PagesHandler(SimpleHTTPRequestHandler):
                 full = os.path.join(root, name)
                 index = os.path.join(full, "index.html")
                 if os.path.isdir(full) and os.path.isfile(index):
-                    items.append((os.path.getmtime(index), name, os.path.isfile(os.path.join(full, "Thumbnail.jpg"))))
+                    # 生成時刻は data.js 基準（index.html はテンプレ差し替えで動くため）
+                    stamp_file = os.path.join(full, "data.js")
+                    if not os.path.isfile(stamp_file):
+                        stamp_file = index
+                    items.append((os.path.getmtime(stamp_file), name, os.path.isfile(os.path.join(full, "Thumbnail.jpg"))))
         except OSError:
             pass
         items.sort(reverse=True)
         rows = []
-        for _, name, has_thumb in items:
+        for mtime, name, has_thumb in items:
             q = urllib.parse.quote(name)
             thumb = f'<img src="{q}/Thumbnail.jpg" loading="lazy">' if has_thumb else '<span class="ph"></span>'
-            rows.append(f'<a class="item" href="{q}/index.html">{thumb}<span>{html.escape(name.replace("_", " "))}</span></a>')
+            date = time.strftime("%Y-%m-%d", time.localtime(mtime))
+            rows.append(
+                f'<a class="item" href="{q}/index.html" data-mtime="{mtime:.0f}" data-name="{html.escape(name.lower())}">'
+                f'{thumb}<span class="t">{html.escape(name.replace("_", " "))}</span>'
+                f'<span class="d">{date}</span></a>'
+            )
         body = "\n".join(rows) or "<p>ページがまだありません。</p>"
         page = f"""<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8"><title>要約ページ一覧</title>
 <style>
 body{{background:#1b1b1b;color:#ddd;font-family:sans-serif;margin:0;padding:20px}}
-h1{{font-size:20px;margin:0 0 16px}}
+h1{{font-size:20px;margin:0}}
+.bar{{display:flex;align-items:center;gap:14px;margin:0 0 16px;flex-wrap:wrap}}
+.sorts{{display:flex;gap:6px}}
+.sorts button{{border:1px solid #555;border-radius:14px;background:#262626;color:#bbb;font-size:12px;padding:5px 12px;cursor:pointer}}
+.sorts button:hover{{background:#333}}
+.sorts button.on{{background:#3a2d1a;border-color:#ff9800;color:#ffcc80}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}}
-.item{{display:block;background:#262626;border-radius:6px;overflow:hidden;color:#ddd;text-decoration:none}}
+.item{{position:relative;display:block;background:#262626;border-radius:6px;overflow:hidden;color:#ddd;text-decoration:none}}
 .item:hover{{background:#333}}
 .item img,.item .ph{{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#000}}
-.item span:last-child{{display:block;padding:8px 10px;font-size:13px;line-height:1.4}}
+.item .t{{display:block;padding:8px 10px 22px;font-size:13px;line-height:1.4}}
+.item .d{{position:absolute;right:10px;bottom:6px;font-size:11px;color:#888}}
 </style></head><body>
-<h1>要約ページ一覧 ({len(items)})</h1>
+<div class="bar"><h1>要約ページ一覧 ({len(items)})</h1>
+<div class="sorts">
+<button data-sort="new" class="on">新しい順</button>
+<button data-sort="old">古い順</button>
+<button data-sort="name">名前順</button>
+</div></div>
 <div class="grid">{body}</div>
+<script>
+(function() {{
+  var grid = document.querySelector('.grid');
+  var btns = document.querySelectorAll('.sorts button');
+  function apply(mode) {{
+    var items = Array.prototype.slice.call(grid.querySelectorAll('.item'));
+    items.sort(function(a, b) {{
+      if (mode === 'name') return a.getAttribute('data-name') < b.getAttribute('data-name') ? -1 : 1;
+      var d = Number(a.getAttribute('data-mtime')) - Number(b.getAttribute('data-mtime'));
+      return mode === 'old' ? d : -d;
+    }});
+    for (var i = 0; i < items.length; i++) grid.appendChild(items[i]);
+  }}
+  for (var i = 0; i < btns.length; i++) btns[i].addEventListener('click', function() {{
+    for (var j = 0; j < btns.length; j++) btns[j].classList.remove('on');
+    this.classList.add('on');
+    try {{ localStorage.setItem('pages-sort', this.getAttribute('data-sort')); }} catch (e) {{}}
+    apply(this.getAttribute('data-sort'));
+  }});
+  var saved = null;
+  try {{ saved = localStorage.getItem('pages-sort'); }} catch (e) {{}}
+  if (saved && saved !== 'new') {{
+    for (var k = 0; k < btns.length; k++) {{
+      if (btns[k].getAttribute('data-sort') === saved) {{ btns[k].click(); break; }}
+    }}
+  }}
+}})();
+</script>
 </body></html>"""
         data = page.encode("utf-8")
         self.send_response(200)
