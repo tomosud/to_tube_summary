@@ -94,6 +94,17 @@ def do_publish(name):
         remote = os.path.join(PUBLISH_REPO, PUBLISH_SUBDIR, name)
         shutil.copytree(local, remote, dirs_exist_ok=True)
 
+        # 一覧(pages/index.html)は pages.json から作られるので再生成する
+        build_py = os.path.join(PUBLISH_REPO, "pages", "build.py")
+        if os.path.exists(build_py):
+            r = subprocess.run(
+                [sys.executable, build_py],
+                capture_output=True, text=True, timeout=60,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+            if r.returncode != 0:
+                return False, "pages.json 再生成に失敗: " + (r.stderr or r.stdout or "").strip()[:300]
+
         def git(*args, check=True):
             r = subprocess.run(
                 ["git", "-C", PUBLISH_REPO] + list(args),
@@ -106,7 +117,7 @@ def do_publish(name):
 
         try:
             rel = PUBLISH_SUBDIR.replace("\\", "/") + "/" + name
-            git("add", "-A", rel)
+            git("add", "-A", rel, "pages/pages.json")
             staged = git("diff", "--cached", "--quiet", check=False)
             if staged.returncode == 0:
                 return True, "変更なし(公開済みと同一)"
