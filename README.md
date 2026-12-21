@@ -1,6 +1,6 @@
 # YouTube 要約ツール
 
-Windows で YouTube 動画の URL から字幕を取得し、Claude API で要約して、ブラウザで読める HTML ページを生成するツールです。
+Windows / macOS で YouTube 動画の URL から字幕を取得し、Claude API で要約して、ブラウザで読める HTML ページを生成するツールです。
 
 生成されるページには、要約本文だけでなく、動画リンク、字幕、サムネイル、ストーリーボード画像も含まれます。必要に応じて、通常要約、低コスト要約、詳細要約を使い分けられます。
 
@@ -20,7 +20,7 @@ https://tomosud.github.io/tube_pages/pages/htmls/%E3%83%B4%E3%82%A1%E3%83%AB%E3%
 
 ## 動作環境
 
-- Windows
+- Windows または macOS
 - Python
 - Anthropic API キー
 
@@ -30,7 +30,26 @@ https://tomosud.github.io/tube_pages/pages/htmls/%E3%83%B4%E3%82%A1%E3%83%AB%E3%
 2. `setup.bat` を実行します。
 3. 仮想環境の作成と必要パッケージのインストールが完了すれば準備完了です。
 
-Anthropic API キーは環境変数 `ANTHROPIC_API_KEY` で指定できます。未設定の場合は初回実行時に入力を求められ、`localsettings_anthropic.bin` に暗号化されて保存されます。
+Anthropic API キーは、環境変数 `ANTHROPIC_API_KEY` → [api_key_vault](https://github.com/tomosud/api_key_vault) の `keyvault get anthropic` の順に探します。Windows ではどちらも無ければ初回実行時に入力を求められ、`localsettings_anthropic.bin` に暗号化されて保存されます。
+
+### macOS
+
+Windows の `.bat` と同じ名前の `.command` を用意しています。Finder でダブルクリックすると実行できます。
+
+1. [api_key_vault](https://github.com/tomosud/api_key_vault) を入れて `keyvault set anthropic` でキーを保存します（キーチェーンに入ります。macOS ではキーを書いたファイルは作りません）。
+2. `setup.command` を実行します。
+3. YouTube の URL をコピーして `to_tube_summary.command`（または `_cheep` / `_image` / `_image_batch`）を実行します。生成済みページの一覧は `view_pages.command` で開きます。
+
+| 項目 | Windows | macOS |
+| --- | --- | --- |
+| 生成ページの置き場所 | `C:\temp\html` | `~/tube_summary/html` |
+| 公開用リポジトリ（tube_pages） | このフォルダの隣の `tube_pages`、無ければ `C:\work\script\tube_pages` | このフォルダの隣の `tube_pages` |
+
+どちらの OS でも、環境変数 `TUBE_PAGES_DIR`（置き場所）と `TUBE_PAGES_REPO`（公開用リポジトリ）で変えられます。
+
+### GitHub Pages への公開
+
+生成ページ（`http://127.0.0.1:8123/` 経由で開いたもの）の公開ボタンを押すと、ページを公開用リポジトリ [tube_pages](https://github.com/tomosud/tube_pages) の `pages/htmls/` にコピーし、一覧を作り直して commit・push します。公開用リポジトリが見つからないPCではボタンは出ません。push には git の GitHub 認証（`gh auth login` など）が必要です。
 
 ## 使い方
 
@@ -116,7 +135,7 @@ Stage 2の後には元字幕と生成済み要約を章ごとに照合し、結�
 
 ## 生成されるファイル
 
-出力先は `C:\temp\html\[動画タイトル]\` です。
+出力先は Windows では `C:\temp\html\[動画タイトル]\`、macOS では `~/tube_summary/html/[動画タイトル]/` です。
 
 主な生成物は次の通りです。
 
@@ -165,8 +184,12 @@ Stage 2の後には元字幕と生成済み要約を章ごとに照合し、結�
 
 ## 関連ファイル
 
-- `setup.bat`
+- `setup.bat` / `setup.command`
   仮想環境の作成と依存パッケージのインストールを行います。
+- `local_paths.py`
+  PCごとに違う場所（生成ページの置き場所・公開用リポジトリ）と、OSごとに違う操作をまとめています。
+- `serve_pages.py`
+  生成済みページをローカルHTTPで配信し、公開ボタンの処理も受け持ちます。
 - `youtube_transcript_downloader.py`
   エントリ本体です。URL 受付、字幕取得、画像取得、要約処理の起動を行います。
 - `ret_youyaku_html.py`

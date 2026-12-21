@@ -1,4 +1,4 @@
-"""生成済みページ(C:\\temp\\html)をローカルHTTPで配信するだけの小さなサーバー。
+"""生成済みページ(Windows は C:\\temp\\html、macOS は ~/tube_summary/html)をローカルHTTPで配信するだけの小さなサーバー。
 
 YouTube埋め込みは file:// では再生できない(エラー153)ため、http://127.0.0.1:8123 経由で開く。
 - 既にサーバーが動いていれば新たに起動しない(多重起動・ポート競合の回避)
@@ -20,14 +20,15 @@ import webbrowser
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
+import local_paths
+
 PORT = 8123
 HOST = "127.0.0.1"
-DEFAULT_ROOT = r"C:\temp\html"
-ROOT = os.environ.get("TUBE_PAGES_DIR") or DEFAULT_ROOT
+ROOT = local_paths.pages_dir()
 BASE_URL = f"http://{HOST}:{PORT}/"
 
 # --- GitHub Pages 公開(tube_pages リポジトリへコピー→commit→push) ---
-PUBLISH_REPO = os.environ.get("TUBE_PAGES_REPO") or r"C:\work\script\tube_pages"
+PUBLISH_REPO = local_paths.publish_repo()
 PUBLISH_SUBDIR = os.path.join("pages", "htmls")
 PUBLIC_BASE_URL = "https://tomosud.github.io/tube_pages/pages/htmls/"
 _publish_lock = threading.Lock()
@@ -305,6 +306,8 @@ def spawn_detached():
     subprocess.Popen(
         [exe, os.path.abspath(__file__)],
         creationflags=flags,
+        # Windows 以外では、起動元のターミナルを閉じても止まらないように切り離す
+        start_new_session=os.name != "nt",
         close_fds=True,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,

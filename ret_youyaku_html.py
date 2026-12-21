@@ -20,6 +20,7 @@ from typing import List
 from PIL import Image, ImageDraw, ImageFont
 import tkinter as tk
 from tkinter import simpledialog
+from local_paths import IS_WINDOWS, keyvault_command, pages_dir
 from model_config import (
     calculate_usage_cost,
     resolve_light_model,
@@ -95,8 +96,11 @@ def _get_key_from_keyvault():
     """`keyvault get anthropic` からAPIキーを取得する。失敗は全て握りつぶして None。"""
     global _apikey_source
     try:
+        command = keyvault_command()
+        if not command:
+            return None
         result = subprocess.run(
-            ["keyvault", "get", "anthropic"], capture_output=True, text=True
+            [command, "get", "anthropic"], capture_output=True, text=True
         )
         key = (result.stdout or "").strip()
         if result.returncode == 0 and key.startswith("sk-ant-"):
@@ -111,13 +115,23 @@ _apikey_source = None
 
 
 def get_api_key():
-    """APIキーを取得または設定する（DPAPI暗号化）"""
+    """APIキーを取得または設定する。
+
+    環境変数 → api_key_vault（Windows は資格情報マネージャー、macOS はキーチェーン）の順に探す。
+    Windows だけ、どちらも無ければ入力を求めて DPAPI で暗号化したファイルに保存する（従来の方法）。
+    """
     env_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if env_key:
         return env_key
     vault_key = _get_key_from_keyvault()
     if vault_key:
         return vault_key
+    if not IS_WINDOWS:
+        # DPAPI が無い OS では、キーを書いたファイルを作らない
+        raise ValueError(
+            "Anthropic APIキーが見つかりません。api_key_vault で `keyvault set anthropic` を実行するか、"
+            "環境変数 ANTHROPIC_API_KEY を設定してください。"
+        )
     import win32crypt
     api_key_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "localsettings_anthropic.bin")
 
@@ -2949,7 +2963,7 @@ if __name__ == "__main__":
     import sys
     if len(sys.argv) >= 2 and sys.argv[1] == '--migrate':
         # 移行モード: python ret_youyaku_html.py --migrate [base_dir]
-        base = sys.argv[2] if len(sys.argv) >= 3 else r"C:\temp\html"
+        base = sys.argv[2] if len(sys.argv) >= 3 else pages_dir()
         migrate_legacy_html(base)
         update_templates(base)
     elif len(sys.argv) >= 3:

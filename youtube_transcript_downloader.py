@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from youtube_transcript_api import YouTubeTranscriptApi
 from ret_youyaku_html import do as create_summary, filter_description
 from subtitle_language import detect_video_language, language_family, ordered_transcripts
+from local_paths import open_file, pages_dir
 
 import yt_dlp
 from PIL import Image
@@ -20,7 +21,7 @@ import urllib.parse
 import json
 from datetime import datetime
 
-BASE_DIR = r"C:\temp\html"
+BASE_DIR = pages_dir()
 
 def create_output_dirs(title):
     """出力用のディレクトリを作成"""
@@ -538,7 +539,7 @@ def open_in_browser(html_path):
         print("ブラウザでHTMLを開きました(HTTPサーバー経由)")
     except Exception as e:
         print(f"HTTP経由で開けなかったためfile://で開きます: {e}")
-        os.startfile(html_path)
+        open_file(html_path)
         print("ブラウザでHTMLを開きました")
 
 
