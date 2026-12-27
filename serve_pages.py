@@ -123,19 +123,6 @@ def do_publish(name):
         return False, "公開リポジトリがありません"
     with _publish_lock:
         remote = os.path.join(PUBLISH_REPO, PUBLISH_SUBDIR, name)
-        shutil.copytree(local, remote, dirs_exist_ok=True)
-
-        # 一覧(pages/index.html)は pages.json から作られるので再生成する
-        build_py = os.path.join(PUBLISH_REPO, "pages", "build.py")
-        if os.path.exists(build_py):
-            r = subprocess.run(
-                [sys.executable, build_py],
-                capture_output=True, text=True, timeout=60,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-            )
-            if r.returncode != 0:
-                return False, "pages.json 再生成に失敗: " + (r.stderr or r.stdout or "").strip()[:300]
-
         def git(*args, check=True):
             r = subprocess.run(
                 ["git", "-C", PUBLISH_REPO] + list(args),
@@ -146,14 +133,54 @@ def do_publish(name):
                 raise RuntimeError((r.stderr or r.stdout or "git error").strip()[:500])
             return r
 
+        def rebuild_pages_json():
+            """一覧(pages/index.html)は pages.json から作られるので再生成する。"""
+            build_py = os.path.join(PUBLISH_REPO, "pages", "build.py")
+            if not os.path.exists(build_py):
+                return
+            r = subprocess.run(
+                [sys.executable, build_py],
+                capture_output=True, text=True, timeout=60,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+            if r.returncode != 0:
+                raise RuntimeError(
+                    "pages.json 再生成に失敗: " + (r.stderr or r.stdout or "").strip()[:300])
+
+        def sync_with_remote():
+            """他PCの公開を取り込む。pages.json の競合は再生成で自動解決。"""
+            r = git("pull", "--rebase", check=False)
+            if r.returncode == 0:
+                return
+            conflicted = git("diff", "--name-only", "--diff-filter=U", check=False)
+            names = [x for x in conflicted.stdout.split() if x]
+            if names == ["pages/pages.json"]:
+                rebuild_pages_json()
+                git("add", "pages/pages.json")
+                env_git = git("-c", "core.editor=true", "rebase", "--continue", check=False)
+                if env_git.returncode == 0:
+                    return
+            git("rebase", "--abort", check=False)
+            raise RuntimeError(
+                "リモートとの同期に失敗: " + (r.stderr or r.stdout or "").strip()[:300])
+
         try:
+            # 先に他PC分を取り込んでから自分の公開を載せる(複数PC運用対策)
+            sync_with_remote()
+            shutil.copytree(local, remote, dirs_exist_ok=True)
+            rebuild_pages_json()
+
             rel = PUBLISH_SUBDIR.replace("\\", "/") + "/" + name
             git("add", "-A", rel, "pages/pages.json")
             staged = git("diff", "--cached", "--quiet", check=False)
             if staged.returncode == 0:
                 return True, "変更なし(公開済みと同一)"
             git("commit", "-m", f"Publish {name} from local viewer")
-            git("push")
+            pushed = git("push", check=False)
+            if pushed.returncode != 0:
+                # push直前に他PCが公開した場合: 取り込み直して1回だけリトライ
+                sync_with_remote()
+                git("push")
             return True, "公開しました"
         except Exception as e:
             return False, str(e)
