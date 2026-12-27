@@ -20,11 +20,42 @@ import webbrowser
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-PORT = 8123
+DEFAULT_PORT = 8123
+PORT_TRIES = 20  # 8123が他プロセスに使われていたら 8124.. を順に試す
 HOST = "127.0.0.1"
+APP_ID = "tube-summary-pages"  # /api/ping で自分のサーバーかを識別する
 DEFAULT_ROOT = r"C:\temp\html"
 ROOT = os.environ.get("TUBE_PAGES_DIR") or DEFAULT_ROOT
-BASE_URL = f"http://{HOST}:{PORT}/"
+PORT_FILE = os.path.join(ROOT, ".serve_pages_port")
+
+
+def base_url(port):
+    return f"http://{HOST}:{port}/"
+
+
+def _ping(port, timeout=0.5):
+    """そのポートで動いているのが自分(serve_pages)かどうか。"""
+    try:
+        with urllib.request.urlopen(base_url(port) + "api/ping", timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8")).get("app") == APP_ID
+    except Exception:
+        return False
+
+
+def find_running_port():
+    """既に動いている自分のサーバーのポートを返す(なければ None)。"""
+    candidates = []
+    try:
+        with open(PORT_FILE, "r", encoding="utf-8") as f:
+            candidates.append(int(f.read().strip()))
+    except Exception:
+        pass
+    if DEFAULT_PORT not in candidates:
+        candidates.append(DEFAULT_PORT)
+    for p in candidates:
+        if _ping(p):
+            return p
+    return None
 
 # --- GitHub Pages 公開(tube_pages リポジトリへコピー→commit→push) ---
 PUBLISH_REPO = os.environ.get("TUBE_PAGES_REPO") or r"C:\work\script\tube_pages"
@@ -128,14 +159,6 @@ def do_publish(name):
             return False, str(e)
 
 
-def is_server_running():
-    try:
-        with urllib.request.urlopen(BASE_URL, timeout=1.5):
-            return True
-    except Exception:
-        return False
-
-
 class PagesHandler(SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -156,6 +179,8 @@ class PagesHandler(SimpleHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         if path in ("", "/"):
             self.send_index()
+        elif path == "/api/ping":
+            self.send_json({"app": APP_ID, "root": ROOT})
         elif path == "/api/publish-status":
             name = self._query_page()
             if not publish_repo_available():
@@ -274,15 +299,34 @@ h1{{font-size:20px;margin:0}}
         self.wfile.write(data)
 
 
+class PagesServer(ThreadingHTTPServer):
+    # Windowsでは SO_REUSEADDR があると使用中ポートへの bind が成功してしまい
+    # 衝突を検出できないため無効化する
+    allow_reuse_address = os.name != "nt"
+
+
 def run_server():
     os.makedirs(ROOT, exist_ok=True)
     handler = partial(PagesHandler, directory=ROOT)
-    try:
-        server = ThreadingHTTPServer((HOST, PORT), handler)
-    except OSError as e:
-        print(f"サーバーを起動できませんでした: {e}")
+    server = None
+    port = None
+    last_err = None
+    for p in range(DEFAULT_PORT, DEFAULT_PORT + PORT_TRIES):
+        try:
+            server = PagesServer((HOST, p), handler)
+            port = p
+            break
+        except OSError as e:
+            last_err = e
+    if server is None:
+        print(f"サーバーを起動できませんでした: {last_err}")
         return 1
-    print(f"配信中: {ROOT} -> {BASE_URL}")
+    try:
+        with open(PORT_FILE, "w", encoding="utf-8") as f:
+            f.write(str(port))
+    except Exception:
+        pass
+    print(f"配信中: {ROOT} -> {base_url(port)}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -319,24 +363,25 @@ def main():
                         help="サーバー確認/起動後にブラウザで開く(省略時は一覧)")
     args = parser.parse_args()
 
-    running = is_server_running()
+    port = find_running_port()
     if args.open is None:
-        if running:
-            print(f"既にサーバーが動いています: {BASE_URL}")
+        if port is not None:
+            print(f"既にサーバーが動いています: {base_url(port)}")
             return 0
         return run_server()
 
-    if not running:
+    if port is None:
         spawn_detached()
         for _ in range(30):
             time.sleep(0.2)
-            if is_server_running():
+            port = find_running_port()
+            if port is not None:
                 break
         else:
             print("サーバーの起動を確認できませんでした")
             return 1
     sub = args.open.lstrip("/")
-    webbrowser.open(BASE_URL + sub)
+    webbrowser.open(base_url(port) + sub)
     return 0
 
 
